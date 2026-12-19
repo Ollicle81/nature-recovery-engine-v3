@@ -65,7 +65,7 @@ function tweenView(to, ms = 900) {
 }
 
 /* ---------- state ---------- */
-const S = { id: null, focus: 'grass', pct: 3, mode: 1, lay: { sp: true, cor: true, edge: true, lab: true }, threat: true, groups: null, tilt: 1 };
+const S = { id: null, focus: 'grass', pct: 3, mode: 1, lay: { sp: true, cor: true, edge: true, lab: true, det: true }, threat: true, groups: null, tilt: 1 };
 let P = null, R = null, s41 = new Map(), Hh = null, sel = null;
 const world = new THREE.Group(), dyn = new THREE.Group(), spg = new THREE.Group();
 scene.add(world, dyn, spg);
@@ -341,14 +341,82 @@ function drawSpFilter() {
   $('#thr').onchange = e => { S.threat = e.target.checked; buildSpecies(); };
 }
 
+
+/* ---------- roads and place names (OpenStreetMap, live) ---------- */
+const detG = new THREE.Group(); scene.add(detG);
+const labelSprites = [];
+const ROAD = { motorway: [1.25, '#fbe9cf'], trunk: [1.1, '#fbeed7'], primary: [.95, '#fffaf3'], secondary: [.78, '#fffaf5'], tertiary: [.62, '#fffbf8'], unclassified: [.46, '#fbf6f2'], residential: [.38, '#fbf6f2'] };
+const toW = (g, lat, lon) => { const [e, n] = NRE.toBNG(lat, lon); return { x: ((e - g.x0) / g.size - .5) * MAP, z: ((g.y1 - n) / g.size - .5) * MAP }; };
+function pillTex(text, big, kind) {
+  const f = (kind === 'ref' ? 600 : big ? 700 : 600) + ' ' + (kind === 'ref' ? 26 : big ? 40 : 32) + 'px Inter,system-ui,sans-serif', c = document.createElement('canvas'), x = c.getContext('2d'); x.font = f;
+  const w = Math.ceil(x.measureText(text).width) + 36, h = (kind === 'ref' ? 44 : big ? 64 : 54); c.width = w; c.height = h; x.font = f; x.textAlign = 'center'; x.textBaseline = 'middle';
+  if (kind === 'ref') { x.fillStyle = 'rgba(255,255,255,.88)'; x.strokeStyle = 'rgba(45,61,57,.35)'; x.lineWidth = 3; x.beginPath(); x.roundRect(3, 3, w - 6, h - 6, 12); x.fill(); x.stroke(); x.fillStyle = 'rgba(45,61,57,.8)'; x.fillText(text, w / 2, h / 2 + 1); }
+  else { x.lineJoin = 'round'; x.lineWidth = 9; x.strokeStyle = 'rgba(255,252,250,.92)'; x.strokeText(text, w / 2, h / 2 + 1); x.fillStyle = 'rgba(45,61,57,.82)'; x.fillText(text, w / 2, h / 2 + 1); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.userData = { w, h }; return t;
+}
+function ribbon(pts, width) {
+  const pos = [], idx = []; let k = 0;
+  const rs = [pts[0]]; for (let i = 1; i < pts.length; i++) { const a = rs[rs.length - 1], b = pts[i], d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.ceil(d / 1.2); for (let q = 1; q <= n; q++) rs.push({ x: a.x + (b.x - a.x) * q / n, z: a.z + (b.z - a.z) * q / n }); }
+  const hw = width / 2;
+  for (let i = 0; i < rs.length; i++) { const a = rs[Math.max(0, i - 1)], b = rs[Math.min(rs.length - 1, i + 1)]; let dx = b.x - a.x, dz = b.z - a.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l; const nx = -dz * hw, nz = dx * hw, p = rs[i];
+    for (const s of [-1, 1]) { const x = p.x + nx * s, z = p.z + nz * s; pos.push(x, heightAt(clamp(x, -MAP / 2, MAP / 2), clamp(z, -MAP / 2, MAP / 2)) + .1, z); } if (i) { const a0 = k - 2; idx.push(a0, a0 + 1, k, a0 + 1, k + 1, k); } k += 2; }
+  return { pos, idx };
+}
+function overpassQuery(g) {
+  const [la0, lo0] = NRE.fromBNG(g.x0, g.y1 - g.size), [la1, lo1] = NRE.fromBNG(g.x0 + g.size, g.y1), bb = [Math.min(la0, la1), Math.min(lo0, lo1), Math.max(la0, la1), Math.max(lo0, lo1)].map(v => v.toFixed(5)).join(',');
+  return `[out:json][timeout:30];(way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential)$"](${bb});way["railway"="rail"](${bb});node["place"~"^(city|town|village|suburb|hamlet|locality|neighbourhood)$"](${bb}););out geom tags;`;
+}
+async function loadDetail(g) {
+  clearGroup(detG); labelSprites.length = 0; if (!S.lay.det && S.lay.det !== undefined) { }
+  let j = null; const key = 'nre3osm:' + Math.round(g.x0 / 100) + ':' + Math.round(g.y1 / 100) + ':' + g.size;
+  try { const c = localStorage.getItem(key); if (c) j = JSON.parse(c); } catch (e) { }
+  if (!j) {
+    const q = overpassQuery(g);
+    for (const host of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
+      try { const r = await fetch(host + '?data=' + encodeURIComponent(q)); if (r.ok) { j = await r.json(); break; } } catch (e) { }
+      if (P.g !== g) return;
+    }
+    if (j) try { localStorage.setItem(key, JSON.stringify(j)); } catch (e) { }
+  }
+  if (!j || P.g !== g) return;
+  const casing = [], fill = [], rail = [], places = [], refs = []; const mk = () => ({ pos: [], idx: [], c: [] });
+  const bucket = { cas: mk(), fil: mk(), rail: mk() };
+  const add = (B, pts, w, col) => { const r = ribbon(pts, w), base = B.pos.length / 3; B.pos.push(...r.pos); r.idx.forEach(i => B.idx.push(i + base)); const c = new THREE.Color(col); for (let i = 0; i < r.pos.length / 3; i++) B.c.push(c.r, c.g, c.b); };
+  const ways = (j.elements || []).filter(e => e.type === 'way' && e.geometry && e.geometry.length > 1).sort((a, b) => (ROAD[a.tags.highway] ? ROAD[a.tags.highway][0] : 0) - (ROAD[b.tags.highway] ? ROAD[b.tags.highway][0] : 0));
+  for (const w of ways) { const pts = w.geometry.map(q => toW(g, q.lat, q.lon)); const inside = pts.some(q => Math.abs(q.x) < MAP / 2 + 2 && Math.abs(q.z) < MAP / 2 + 2); if (!inside) continue;
+    if (w.tags.railway) { add(bucket.rail, pts, .22, '#a9a4a0'); continue; }
+    const r = ROAD[w.tags.highway]; if (!r) continue; add(bucket.cas, pts, r[0] + .22, '#cdbfb8'); add(bucket.fil, pts, r[0], r[1]);
+    if (w.tags.ref && ['motorway', 'trunk', 'primary'].includes(w.tags.highway)) refs.push({ ref: w.tags.ref.split(';')[0], pts, r: r[0] }); }
+  const mat = (o, ord) => new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: o, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  [[bucket.cas, .75, 4], [bucket.rail, .6, 4], [bucket.fil, .92, 5]].forEach(([B, o, ord]) => { if (!B.pos.length) return; const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(B.pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(B.c, 3)); geo.setIndex(B.idx); const m = new THREE.Mesh(geo, mat(o)); m.renderOrder = ord; m.frustumCulled = false; detG.add(m); });
+  const PL = { city: 5, town: 4, suburb: 3, village: 3, hamlet: 2, neighbourhood: 1, locality: 1 };
+  for (const e of j.elements || []) if (e.type === 'node' && e.tags && e.tags.name && PL[e.tags.place]) { const p = toW(g, e.lat, e.lon); if (Math.abs(p.x) < MAP / 2 - 2 && Math.abs(p.z) < MAP / 2 - 2) places.push({ name: e.tags.name, p, pr: PL[e.tags.place] }); }
+  places.sort((a, b) => b.pr - a.pr); const seen = new Set();
+  for (const pl of places.slice(0, 40)) { if (seen.has(pl.name)) continue; seen.add(pl.name); const t = pillTex(pl.name, pl.pr >= 4, 'place'), s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, opacity: .82, depthTest: false, depthWrite: false })); s.renderOrder = 15; s.userData = { w: t.userData.w, h: t.userData.h, pr: pl.pr, p: pl.p, kind: 'place', lift: 2.2 }; s.raycast = () => { }; detG.add(s); labelSprites.push(s); }
+  const seenRef = new Set();
+  for (const r of refs.sort((a, b) => b.r - a.r)) { if (seenRef.has(r.ref) && seenRef.size > 40) continue; const nSame = [...seenRef].filter(x => x === r.ref).length; if (nSame) continue; seenRef.add(r.ref); const mid = r.pts[Math.floor(r.pts.length / 2)]; if (Math.abs(mid.x) > MAP / 2 - 3 || Math.abs(mid.z) > MAP / 2 - 3) continue; const t = pillTex(r.ref, false, 'ref'), s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, opacity: .8, depthTest: false, depthWrite: false })); s.renderOrder = 14; s.userData = { w: t.userData.w, h: t.userData.h, pr: 0, p: mid, kind: 'ref', lift: .9 }; s.raycast = () => { }; detG.add(s); labelSprites.push(s); }
+  detG.visible = S.lay.det !== false;
+}
+const _lp = new THREE.Vector3(); let _lt = 0;
+function updateLabels(t) {
+  if (!labelSprites.length || !detG.visible) return; const z = camera.zoom, k = 4.4 / Math.pow(z, .92), boxes = [];
+  const sorted = labelSprites.slice().sort((a, b) => (b.userData.pr + (b.userData.kind === 'place' ? 10 : 0)) - (a.userData.pr + (a.userData.kind === 'place' ? 10 : 0)));
+  for (const s of sorted) { const u = s.userData, y = (u.y ??= heightAt(clamp(u.p.x, -MAP / 2, MAP / 2), clamp(u.p.z, -MAP / 2, MAP / 2))) + u.lift; s.position.set(u.p.x, y, u.p.z);
+    const sc = u.kind === 'ref' ? k * .62 : k * (u.pr >= 4 ? 1 : u.pr >= 3 ? .86 : .74); s.scale.set(sc * u.w / u.h, sc, 1);
+    const minPr = z < 1.4 ? 3 : z < 2.6 ? 2 : 0; let vis = u.kind === 'ref' ? z > 1.2 : u.pr >= minPr;
+    if (vis) { _lp.copy(s.position).project(camera); const px = (_lp.x + 1) / 2 * innerWidth, py = (1 - _lp.y) / 2 * innerHeight, w = u.w / u.h * sc * (renderer.domElement.height / renderer.getPixelRatio()) / (camera.top - camera.bottom), h = sc * (renderer.domElement.height / renderer.getPixelRatio()) / (camera.top - camera.bottom);
+      const bx = [px - w / 2, py - h / 2, px + w / 2, py + h / 2]; if (boxes.some(b => bx[0] < b[2] && bx[2] > b[0] && bx[1] < b[3] && bx[3] > b[1])) vis = false; else boxes.push(bx); }
+    s.visible = vis; }
+}
+
 /* ---------- loading a place ---------- */
 async function applyArea({ id, name, g, d, cxr, sp, focus }) {
   $('#loading').classList.remove('done'); await new Promise(r => setTimeout(r, 30));
   P = { id, name, g, d, sp, cx: {} }; for (const k of Object.keys(cxr)) { const dec = NRE.decodeLayer(cxr[k]); P.cx[k] = { names: cxr[k].names, dec, lk: NRE.lookup(g, dec) }; }
-  S.id = id; S.focus = focus; S.groups = null; clearGroup(world); clearGroup(dyn); clearGroup(spg); sel = null; $('#infoCard').hidden = true; $('#report').hidden = true;
+  S.id = id; S.focus = focus; S.groups = null; clearGroup(world); clearGroup(dyn); clearGroup(spg); clearGroup(detG); labelSprites.length = 0; sel = null; $('#infoCard').hidden = true; $('#report').hidden = true;
   const seed = hashStr(id + name); buildTerrain(g, d, seed); P.tcl = scatter(g, d, seed + 1);
   syncUI(); rebuildDynamic(); buildSpecies();
-  $('#loading').classList.add('done');
+  $('#loading').classList.add('done'); loadDetail(g);
 }
 async function loadPlace(id) {
   $('#loading').classList.remove('done'); await new Promise(r => setTimeout(r, 30));
@@ -386,8 +454,8 @@ async function locate(q) {
   const en = pl.eastings && pl.northings ? [pl.eastings, pl.northings] : NRE.toBNG(pl.latitude, pl.longitude);
   return { e: en[0], n: en[1], name: pl.name_1 + (pl.county_unitary ? ', ' + pl.county_unitary : pl.region ? ', ' + pl.region : '') };
 }
-async function liveLoad(e, n, name) {
-  if (S.busy) return; S.busy = true; $('#findBtn').disabled = true;
+async function liveLoad(e, n, name, base) {
+  if (S.busy) return; S.busy = true; $('#findBtn').disabled = true; document.querySelectorAll('#pad button').forEach(b => b.disabled = true);
   const g = NRE.makeGrid(Math.round(e), Math.round(n), 6000), L = {}; let bytes = 0;
   const show = () => say(`Fetching Natural England data for ${name}: ${(bytes / 1048576).toFixed(1)} MB received\u2026`); show();
   try {
@@ -407,13 +475,13 @@ async function liveLoad(e, n, name) {
     say('Building the 3D map\u2026'); await new Promise(r => setTimeout(r, 20));
     const d = NRE.rasterise(g, L), cxr = {}; for (const k of ['alc', 'peat', 'cond']) if (C[k] && C[k].length) cxr[k] = NRE.vecLayer(k, C[k], g);
     const opt = $('#place').querySelector('option[value="live"]') || (() => { const o = document.createElement('option'); o.value = 'live'; $('#place').appendChild(o); return o; })(); opt.textContent = name;
-    await applyArea({ id: 'live', name, g, d, cxr, sp: { loading: true, pts: [] }, focus: S.focus });
+    await applyArea({ id: 'live', name, g, d, cxr, sp: { loading: true, pts: [] }, focus: S.focus }); P.base = base || name;
     say(`Live data for ${name}, ${(bytes / 1048576).toFixed(1)} MB.` + (skipped.size ? ` Not loaded this time (service busy): ${[...skipped].join(', ')}. Search again to retry.` : '') + ' Species and geology are still loading.');
     liveSpecies(g); loadBgs('rock', g); loadBgs('sup', g);
   } catch (err) {
     if (err instanceof TypeError && !bytes) say('This copy cannot reach the Natural England data service (it only works on the hosted GitHub Pages copy, not inside Claude). The four example places still work.');
     else say(`Natural England\u2019s data service is not answering properly just now (${err instanceof TypeError ? 'no reply' : err.message}). Wait a minute and try again, or use an example.`);
-  } finally { S.busy = false; $('#findBtn').disabled = false; }
+  } finally { S.busy = false; $('#findBtn').disabled = false; document.querySelectorAll('#pad button').forEach(b => b.disabled = false); }
 }
 async function liveSpecies(g) {
   try {
@@ -575,6 +643,14 @@ $('#rCopy').onclick = async () => { const t = repData[repCur].text; try { await 
 $('#repBtn').onclick = () => { openReport(0); $('#panel').classList.remove('open'); };
 addEventListener('keydown', e => { if (e.key === 'Escape') $('#report').hidden = true; });
 
+
+/* ---------- move the mapped square ---------- */
+let STEP = 1000;
+function nudge(dx, dy) { if (!P || S.busy) return; const g = P.g, x = g.cx + dx * STEP, y = g.cy + dy * STEP, base = (P.base || P.name).replace(/ \(SE?.*\)$/, ''); P.base = base; liveLoad(x, y, `${base} (${NRE.gridRef(x, y, 6)})`, base); }
+document.querySelectorAll('#pad [data-d]').forEach(b => b.onclick = () => { const d = b.dataset.d; nudge(d === 'e' ? 1 : d === 'w' ? -1 : 0, d === 'n' ? 1 : d === 's' ? -1 : 0); });
+document.querySelectorAll('#step button').forEach(b => b.onclick = () => { STEP = +b.dataset.s; document.querySelectorAll('#step button').forEach(q => q.classList.toggle('on', q === b)); });
+addEventListener('keydown', e => { if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || !e.shiftKey) return; const m = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key]; if (m) { e.preventDefault(); nudge(...m); } });
+
 /* ---------- UI ---------- */
 function spin(on) { controls.autoRotate = on ?? !controls.autoRotate; $('#spin').classList.toggle('on', controls.autoRotate); }
 function setWhen(v) { S.mode = v; document.querySelectorAll('#when button').forEach(b => b.classList.toggle('on', +b.dataset.w === v)); recolourPlants(); }
@@ -582,7 +658,7 @@ $('#place').innerHTML = Object.entries(DATA.presets).map(([k, v]) => `<option va
 $('#place').onchange = e => { if (e.target.value !== 'live') loadPlace(e.target.value); };
 document.querySelectorAll('#focus button').forEach(b => b.onclick = () => { S.focus = b.dataset.f; syncUI(); rebuildDynamic(); });
 let pctT = null; $('#pct').oninput = e => { S.pct = +e.target.value; clearTimeout(pctT); pctT = setTimeout(() => rebuildDynamic(), 120); };
-document.querySelectorAll('#layers .tog').forEach(b => b.onclick = () => { const k = b.dataset.l; S.lay[k] = !S.lay[k]; b.classList.toggle('on', S.lay[k]); if (k === 'sp') { spg.visible = S.lay.sp; drawSpFilter(); } if (k === 'cor') dyn.userData.cor && (dyn.userData.cor.visible = S.lay.cor); if (k === 'edge') coreOverlay && (coreOverlay.visible = S.lay.edge); if (k === 'lab') dyn.userData.lab && (dyn.userData.lab.visible = S.lay.lab); });
+document.querySelectorAll('#layers .tog').forEach(b => b.onclick = () => { const k = b.dataset.l; S.lay[k] = !S.lay[k]; b.classList.toggle('on', S.lay[k]); if (k === 'sp') { spg.visible = S.lay.sp; drawSpFilter(); } if (k === 'cor') dyn.userData.cor && (dyn.userData.cor.visible = S.lay.cor); if (k === 'edge') coreOverlay && (coreOverlay.visible = S.lay.edge); if (k === 'lab') dyn.userData.lab && (dyn.userData.lab.visible = S.lay.lab); if (k === 'det') detG.visible = S.lay.det; });
 document.querySelectorAll('#when button').forEach(b => b.onclick = () => setWhen(+b.dataset.w));
 $('#rotL').onclick = () => tweenView({ az: controls.getAzimuthalAngle() - Math.PI / 2 }, 700); $('#rotR').onclick = () => tweenView({ az: controls.getAzimuthalAngle() + Math.PI / 2 }, 700);
 const TILTS = [.72, 1.0, 1.24]; $('#tilt').onclick = () => { S.tilt = (S.tilt + 1) % 3; tweenView({ pol: TILTS[S.tilt] }, 600); };
@@ -600,7 +676,7 @@ function frame() {
   if (dyn.userData.lab) dyn.userData.lab.children.forEach(c => { if (c.userData.pulse !== undefined) { const k = (t * .9 + c.userData.pulse * .3) % 1; c.scale.setScalar(1 + k * 1.6); c.material.opacity = .8 * (1 - k); } });
   const cor = dyn.userData.cor; if (cor && cor.visible && cor.children[0] && cor.userData.dots) { /* pulse via uniform-free trick: slow colour breathing */ cor.children[0].material.emissiveIntensity = .3 + .2 * Math.sin(t * 2.4); }
   const pos = controls.target; const lim = MAP * .46; const before = pos.clone(); pos.x = clamp(pos.x, -lim, lim); pos.z = clamp(pos.z, -lim, lim); camera.position.add(pos.clone().sub(before));
-  controls.update(); $('#needle').style.transform = `rotate(${controls.getAzimuthalAngle()}rad)`;
+  updateLabels(t); controls.update(); $('#needle').style.transform = `rotate(${controls.getAzimuthalAngle()}rad)`;
   renderer.render(scene, camera);
 }
 

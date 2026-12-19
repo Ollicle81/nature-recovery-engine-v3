@@ -27,6 +27,9 @@
   </div>
   <label class="lab" for="pct" id="pctLab">Land budget</label>
   <input id="pct" type="range" min="1" max="10" step="1" value="3">
+  <div class="lab">Move the mapped square</div>
+  <div class="mv"><div id="pad" role="group" aria-label="Move map"><button data-d="n" aria-label="Move north">&uarr;</button><button data-d="w" aria-label="Move west">&larr;</button><button data-d="e" aria-label="Move east">&rarr;</button><button data-d="s" aria-label="Move south">&darr;</button></div>
+  <div class="seg" id="step" role="group" aria-label="Step size"><button data-s="500">0.5 km</button><button data-s="1000" class="on">1 km</button><button data-s="3000">3 km</button></div></div>
   <button id="repBtn" class="wide">Proposal reports</button>
   <p class="hint">Real model output from the v2 engine. Terrain heights, trees and buildings are stylised.</p>
 </aside>
@@ -47,6 +50,7 @@
     <button class="chip tog on" data-l="sp"><i style="background:#3A87D0"></i>Species</button>
     <button class="chip tog on" data-l="cor"><i style="background:#2D3D39"></i>Corridors</button>
     <button class="chip tog on" data-l="edge"><i style="background:#2D3D39"></i>Habitat now</button>
+    <button class="chip tog on" data-l="det"><i style="background:#cdbfb8"></i>Roads and names</button>
     <button class="chip tog on" data-l="lab"><i style="background:#CD8161"></i>Sites</button>
   </div>
   <div class="seg big" id="when" role="group" aria-label="Time">
