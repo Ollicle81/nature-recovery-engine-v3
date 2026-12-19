@@ -112,3 +112,7 @@ input[type=range]{width:100%;accent-color:var(--orange);margin:2px 0}
 .sheet .kf div{background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 10px;font-size:12.5px}
 .sheet .kf strong{display:block;font-size:16px}
 @media (max-width:760px){#report{padding:0}.rbox{border-radius:0;height:100%;max-width:none}.sheet table{display:block;overflow-x:auto}}
+
+.frow{display:flex;gap:6px}.frow input{flex:1;min-width:0;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:#fff;font-size:14px}
+.frow .go{border:0;background:var(--orange);color:#fff;border-radius:10px;padding:0 14px;font-weight:600;cursor:pointer}.frow .go:disabled{opacity:.5}
+#status:empty{display:none}

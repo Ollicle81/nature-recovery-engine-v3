@@ -18,7 +18,8 @@
 <button id="menuBtn" class="fab" aria-label="Open controls" aria-expanded="false">Controls</button>
 
 <aside id="panel" class="card">
-  <label class="lab" for="place">Place</label>
+  <form id="find" autocomplete="off"><label class="lab" for="q">Find a place in England</label><div class="frow"><input id="q" type="search" placeholder="Postcode, town or grid ref" enterkeyhint="search"><button id="findBtn" class="go" type="submit">Map it</button></div><p id="status" class="hint" role="status"></p></form>
+  <label class="lab" for="place">Or an example place</label>
   <select id="place"></select>
   <div class="lab">Habitat to build</div>
   <div class="seg" id="focus" role="group" aria-label="Habitat">

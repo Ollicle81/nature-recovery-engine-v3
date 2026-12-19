@@ -9,6 +9,7 @@ Live: https://ollicle81.github.io/nature-recovery-engine-v3/
 - Runs the real v2 engine on four preset places (Brighouse and the Calder, Somerset Levels, South Downs at Lewes, Wareham heaths) and draws the result as a low-poly diorama.
 - Three states: **Today**, **With new habitat** (proposals highlighted, existing vegetation muted) and **Future condition** (proposals blended in naturally).
 - Priority species shown as little icons by group (bird, rabbit, frog, lizard, fish, butterfly, snail, spider, mushroom, plant, paw). Threatened species only by default.
+- Search any postcode, town or grid reference in England (live Natural England, Environment Agency, BGS and GBIF data; works on the hosted copy only).
 - Tap a site pin for its card, and open a **proposal report** for each site (why, what to do, ground, flood zone, species to design for, checks) with a copy button.
 
 Terrain heights, trees and buildings are stylised, not surveyed. Habitat, sites, corridors and species are model output from open data (Natural England, Environment Agency, BGS, GBIF).

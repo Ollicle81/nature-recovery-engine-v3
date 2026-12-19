@@ -342,15 +342,111 @@ function drawSpFilter() {
 }
 
 /* ---------- loading a place ---------- */
+async function applyArea({ id, name, g, d, cxr, sp, focus }) {
+  $('#loading').classList.remove('done'); await new Promise(r => setTimeout(r, 30));
+  P = { id, name, g, d, sp, cx: {} }; for (const k of Object.keys(cxr)) { const dec = NRE.decodeLayer(cxr[k]); P.cx[k] = { names: cxr[k].names, dec, lk: NRE.lookup(g, dec) }; }
+  S.id = id; S.focus = focus; S.groups = null; clearGroup(world); clearGroup(dyn); clearGroup(spg); sel = null; $('#infoCard').hidden = true; $('#report').hidden = true;
+  const seed = hashStr(id + name); buildTerrain(g, d, seed); P.tcl = scatter(g, d, seed + 1);
+  syncUI(); rebuildDynamic(); buildSpecies();
+  $('#loading').classList.add('done');
+}
 async function loadPlace(id) {
   $('#loading').classList.remove('done'); await new Promise(r => setTimeout(r, 30));
   const pr = DATA.presets[id], j = await unz(pr.j), sp = await unz(pr.sp), cxr = pr.cx ? await unz(pr.cx) : {}, g = NRE.makeGrid(j.e, j.n, j.size), M = g.W * g.H;
   const d = { cls: NRE.unpack(j.cls, M), phi: NRE.unpack(j.phi, M), flags: NRE.unpack(j.flags, M), did: NRE.unpack(j.did, M), names: j.names };
-  P = { id, name: j.name, g, d, sp, cx: {} }; for (const k of Object.keys(cxr)) { const dec = NRE.decodeLayer(cxr[k]); P.cx[k] = { names: cxr[k].names, dec, lk: NRE.lookup(g, dec) }; } S.id = id; S.focus = j.focus; S.groups = null; clearGroup(world); clearGroup(dyn); clearGroup(spg); sel = null; $('#infoCard').hidden = true;
-  const seed = hashStr(id); buildTerrain(g, d, seed); P.tcl = scatter(g, d, seed + 1);
-  syncUI(); rebuildDynamic(); buildSpecies();
-  $('#loading').classList.add('done');
+  await applyArea({ id, name: j.name, g, d, cxr, sp, focus: j.focus }); say('');
 }
+
+/* ---------- live place search (postcode, town or grid reference) ---------- */
+const say = t => { const el = $('#status'); if (el) el.textContent = t; };
+async function readJSON(r, onBytes) {
+  if (!r.body || !r.body.getReader) { const t = await r.text(); onBytes(t.length); return JSON.parse(t); }
+  const rd = r.body.getReader(), parts = []; let n = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; onBytes(value.length); }
+  const all = new Uint8Array(n); let k = 0; for (const q of parts) { all.set(q, k); k += q.length; }
+  return JSON.parse(new TextDecoder().decode(all));
+}
+async function fetchRetry(url, tries = 4) {
+  for (let i = 0; ; i++) {
+    try { const r = await fetch(url); if (r.ok || (r.status < 500 && r.status !== 429) || i >= tries - 1) return r; }
+    catch (err) { if (i >= tries - 1) throw err; }
+    await new Promise(res => setTimeout(res, 700 * 2 ** i));
+  }
+}
+const LAYER_NAME = { phi: 'priority habitat', sssi: 'SSSIs', nnr: 'national nature reserves', lnr: 'local nature reserves', aw: 'ancient woodland', fz: 'flood zones', le: 'Living England' };
+async function locate(q) {
+  q = q.trim(); if (!q) return null;
+  const gr = NRE.parseGridRef(q); if (gr) return { e: gr[0], n: gr[1], name: q.toUpperCase().replace(/\s+/g, ' ') };
+  if (/^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/i.test(q)) {
+    const r = await fetch('https://api.postcodes.io/postcodes/' + encodeURIComponent(q)); const j = await r.json();
+    if (j.result) return { e: j.result.eastings, n: j.result.northings, name: j.result.postcode + (j.result.admin_district ? ', ' + j.result.admin_district : '') };
+  }
+  const r = await fetch('https://api.postcodes.io/places?limit=5&q=' + encodeURIComponent(q)); const j = await r.json();
+  const pl = (j.result || [])[0]; if (!pl) return null;
+  const en = pl.eastings && pl.northings ? [pl.eastings, pl.northings] : NRE.toBNG(pl.latitude, pl.longitude);
+  return { e: en[0], n: en[1], name: pl.name_1 + (pl.county_unitary ? ', ' + pl.county_unitary : pl.region ? ', ' + pl.region : '') };
+}
+async function liveLoad(e, n, name) {
+  if (S.busy) return; S.busy = true; $('#findBtn').disabled = true;
+  const g = NRE.makeGrid(Math.round(e), Math.round(n), 6000), L = {}; let bytes = 0;
+  const show = () => say(`Fetching Natural England data for ${name}: ${(bytes / 1048576).toFixed(1)} MB received\u2026`); show();
+  try {
+    const C = {};
+    const ctxJobs = ['alc', 'peat', 'cond'].map(async k => { let start = 0, got; const a = C[k] = [];
+      do { const r = await fetchRetry(NRE.ctxUrl(k, g, start, 5000)); if (!r.ok) return; const j = await readJSON(r, b => { bytes += b; show(); }); got = (j.features || []).length; a.push(...(j.features || [])); start += got; } while (got === 5000); }).map(pr => pr.catch(() => {}));
+    const skipped = new Set(), must = new Set(['le', 'phi']);
+    await Promise.all(ctxJobs.concat(NRE.layerList(g).map(async l => {
+      let start = 0, got; const a = [];
+      try { do {
+          const r = await fetchRetry(NRE.wfsUrl(l.slug, l.type, g, start, 5000)); if (!r.ok) throw new Error('the data service replied ' + r.status + ' for ' + LAYER_NAME[l.key]);
+          const j = await readJSON(r, b => { bytes += b; show(); }); a.push(...(j.features || [])); got = (j.features || []).length; start += got;
+        } while (got === 5000); (L[l.key] = L[l.key] || []).push(...a);
+      } catch (err) { if (must.has(l.key)) throw err; skipped.add(LAYER_NAME[l.key]); L[l.key] = L[l.key] || []; }
+    })));
+    if (!(L.le || []).length) { say(`No Living England data at ${name}. The engine covers England only.`); return; }
+    say('Building the 3D map\u2026'); await new Promise(r => setTimeout(r, 20));
+    const d = NRE.rasterise(g, L), cxr = {}; for (const k of ['alc', 'peat', 'cond']) if (C[k] && C[k].length) cxr[k] = NRE.vecLayer(k, C[k], g);
+    const opt = $('#place').querySelector('option[value="live"]') || (() => { const o = document.createElement('option'); o.value = 'live'; $('#place').appendChild(o); return o; })(); opt.textContent = name;
+    await applyArea({ id: 'live', name, g, d, cxr, sp: { loading: true, pts: [] }, focus: S.focus });
+    say(`Live data for ${name}, ${(bytes / 1048576).toFixed(1)} MB.` + (skipped.size ? ` Not loaded this time (service busy): ${[...skipped].join(', ')}. Search again to retry.` : '') + ' Species and geology are still loading.');
+    liveSpecies(g); loadBgs('rock', g); loadBgs('sup', g);
+  } catch (err) {
+    if (err instanceof TypeError && !bytes) say('This copy cannot reach the Natural England data service (it only works on the hosted GitHub Pages copy, not inside Claude). The four example places still work.');
+    else say(`Natural England\u2019s data service is not answering properly just now (${err instanceof TypeError ? 'no reply' : err.message}). Wait a minute and try again, or use an example.`);
+  } finally { S.busy = false; $('#findBtn').disabled = false; }
+}
+async function liveSpecies(g) {
+  try {
+    const keys = new Map(); let off = 0, first = null, sk;
+    do {
+      const d = await (await fetch(NRE.gbifFacetUrl(g, off))).json(); if (P.g !== g) return;
+      const f = Object.fromEntries((d.facets || []).map(x => [x.field, x.counts])); sk = f.SPECIES_KEY || []; for (const c of sk) keys.set(+c.name, c.count);
+      if (!first) first = { total: d.count, cls: (f.CLASS_KEY || []).map(c => [+c.name, c.count]), kd: (f.KINGDOM_KEY || []).map(c => [+c.name, c.count]), ph: (f.PHYLUM_KEY || []).map(c => [+c.name, c.count]) };
+      off += 1000;
+    } while (sk.length === 1000 && off < 10000);
+    first.nsp = keys.size; first.pts = [];
+    const pri = [...keys].filter(([k]) => s41.has(k)), batches = []; let cur = [], sum = 0;
+    for (const [k, c] of pri.slice().sort((a, b) => a[1] - b[1])) { if (c >= 280) { batches.push([k]); continue; } if (sum + c > 280 && cur.length) { batches.push(cur); cur = []; sum = 0; } cur.push(k); sum += c; }
+    if (cur.length) batches.push(cur);
+    const getJ = async url => { for (let t = 0; t < 7; t++) { let r; try { r = await fetch(url); } catch { r = { status: 599 }; } if (r.status === 429 || r.status >= 500) { await new Promise(z => setTimeout(z, 900 * (t + 1) + Math.random() * 600)); continue; } if (!r.ok) throw new Error(r.status); return r.json(); } throw new Error('busy'); };
+    let ix = 0, done = 0;
+    await Promise.all(Array.from({ length: 2 }, async () => { while (ix < batches.length) { const ks = batches[ix++]; if (P.g !== g) return;
+      try { let o = 0, j; do { j = await getJ(NRE.gbifPointsUrl(g, ks, o)); first.pts.push(...NRE.spPoints(g, j.results || [])); o += 300; } while (!j.endOfRecords && ks.length > 1 && o < 600); } catch { }
+      done++; say(`Mapping priority species records: ${Math.round(done / batches.length * 100)}%\u2026`); } }));
+    if (P.g !== g) return; P.sp = first; buildSpecies(); say(`Live data for ${P.name}, including ${pri.length} priority species.`);
+  } catch (e) { if (P.g === g) say('Species records could not be fetched from GBIF just now. The map and reports still work without them.'); }
+}
+async function loadBgs(k, g) {
+  try { const feats = []; let off = 0, got;
+    do { const r = await fetch(NRE.ctxUrl(k, g, off, 500)); if (!r.ok) throw new Error(r.status); const j = await r.json(); got = j.features || []; feats.push(...got); off += got.length; } while (got.length === 500 && off < 5000);
+    if (P.g !== g) return; const v = NRE.vecLayer(k, feats, g, 6), dec = NRE.decodeLayer(v); P.cx[k] = { names: v.names, dec, lk: NRE.lookup(g, dec) };
+  } catch (e) { /* geology is optional */ }
+}
+$('#find').addEventListener('submit', async e => {
+  e.preventDefault(); const q = $('#q').value; if (!q.trim() || S.busy) return; say('Finding ' + q + '\u2026'); if (matchMedia('(max-width:760px)').matches) { }
+  try { const pl = await locate(q); if (!pl) { say('No match for \u201C' + q + '\u201D. Try a postcode, a town or a grid reference.'); return; } liveLoad(pl.e, pl.n, pl.name); }
+  catch (err) { say(err instanceof TypeError ? 'This copy cannot reach the place search (it only works on the hosted GitHub Pages copy, not inside Claude). The four examples still work.' : 'Search failed: ' + err.message); }
+});
 function syncUI() { $('#place').value = S.id; document.querySelectorAll('#focus button').forEach(b => b.classList.toggle('on', b.dataset.f === S.focus)); $('#pct').value = S.pct; }
 
 /* ---------- picking, tooltips, readout ---------- */
@@ -483,7 +579,7 @@ addEventListener('keydown', e => { if (e.key === 'Escape') $('#report').hidden =
 function spin(on) { controls.autoRotate = on ?? !controls.autoRotate; $('#spin').classList.toggle('on', controls.autoRotate); }
 function setWhen(v) { S.mode = v; document.querySelectorAll('#when button').forEach(b => b.classList.toggle('on', +b.dataset.w === v)); recolourPlants(); }
 $('#place').innerHTML = Object.entries(DATA.presets).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('');
-$('#place').onchange = e => loadPlace(e.target.value);
+$('#place').onchange = e => { if (e.target.value !== 'live') loadPlace(e.target.value); };
 document.querySelectorAll('#focus button').forEach(b => b.onclick = () => { S.focus = b.dataset.f; syncUI(); rebuildDynamic(); });
 let pctT = null; $('#pct').oninput = e => { S.pct = +e.target.value; clearTimeout(pctT); pctT = setTimeout(() => rebuildDynamic(), 120); };
 document.querySelectorAll('#layers .tog').forEach(b => b.onclick = () => { const k = b.dataset.l; S.lay[k] = !S.lay[k]; b.classList.toggle('on', S.lay[k]); if (k === 'sp') { spg.visible = S.lay.sp; drawSpFilter(); } if (k === 'cor') dyn.userData.cor && (dyn.userData.cor.visible = S.lay.cor); if (k === 'edge') coreOverlay && (coreOverlay.visible = S.lay.edge); if (k === 'lab') dyn.userData.lab && (dyn.userData.lab.visible = S.lay.lab); });
