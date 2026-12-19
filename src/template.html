@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nature Recovery Engine v3: isometric view</title>
+<style>/*{{CSS}}*/</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="stage"></div>
+
+<header id="brand">
+  <div class="logo" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div><b>Nature Recovery Engine</b><span class="v3">v3</span><small>Isometric view</small></div>
+</header>
+
+<button id="menuBtn" class="fab" aria-label="Open controls" aria-expanded="false">Controls</button>
+
+<aside id="panel" class="card">
+  <label class="lab" for="place">Place</label>
+  <select id="place"></select>
+  <div class="lab">Habitat to build</div>
+  <div class="seg" id="focus" role="group" aria-label="Habitat">
+    <button data-f="wood">Woodland</button><button data-f="grass">Grassland</button><button data-f="wet">Wetland</button><button data-f="heath">Heath and bog</button>
+  </div>
+  <label class="lab" for="pct" id="pctLab">Land budget</label>
+  <input id="pct" type="range" min="1" max="10" step="1" value="3">
+  <button id="repBtn" class="wide">Proposal reports</button>
+  <p class="hint">Real model output from the v2 engine. Terrain heights, trees and buildings are stylised.</p>
+</aside>
+
+<section id="stats" class="card" aria-live="polite">
+  <div><b id="stNew">–</b><span>ha new habitat</span></div>
+  <div><b id="stSites">–</b><span>sites</span></div>
+  <div><b id="stJoin">–</b><span>habitat in largest network</span></div>
+</section>
+
+<div id="readout" class="chip" hidden></div>
+
+<div id="infoCard" class="card" hidden></div>
+
+<div id="bottom">
+  <div id="spFilter" class="card" hidden></div>
+  <div id="layers" role="group" aria-label="Layers">
+    <button class="chip tog on" data-l="sp"><i style="background:#3A87D0"></i>Species</button>
+    <button class="chip tog on" data-l="cor"><i style="background:#2D3D39"></i>Corridors</button>
+    <button class="chip tog on" data-l="edge"><i style="background:#2D3D39"></i>Habitat now</button>
+    <button class="chip tog on" data-l="lab"><i style="background:#CD8161"></i>Sites</button>
+  </div>
+  <div class="seg big" id="when" role="group" aria-label="Time">
+    <button data-w="0">Today</button><button data-w="1" class="on">With new habitat</button><button data-w="2">Future condition</button>
+  </div>
+</div>
+
+<nav id="view" aria-label="View controls">
+  <div id="compass" title="North" aria-hidden="true"><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#fff" stroke="#DFCECB"/><path id="needle" d="M20 6 L25 22 L20 19 L15 22Z" fill="#CD8161"/><text x="20" y="35" text-anchor="middle" font-size="8" fill="#2D3D39" font-weight="600">N</text></svg></div>
+  <button id="rotL" class="round" aria-label="Rotate left">&#x21B6;</button>
+  <button id="rotR" class="round" aria-label="Rotate right">&#x21B7;</button>
+  <button id="tilt" class="round" aria-label="Change tilt">&#x25E2;</button>
+  <button id="spin" class="round" aria-label="Slow spin">&#x21BB;</button>
+  <button id="reset" class="round" aria-label="Reset view">&#x2302;</button>
+</nav>
+
+<div id="tip" hidden></div>
+<div id="report" hidden role="dialog" aria-modal="true" aria-label="Proposal reports">
+  <div class="rbox">
+    <div class="rhead"><div><p class="lab" style="margin:0">Proposal reports</p><h2 id="rTitle"></h2></div><div class="racts"><button id="rCopy" class="btn">Copy report</button><button id="rClose" class="btn x" aria-label="Close">&times;</button></div></div>
+    <div id="rTabs" class="rtabs" role="tablist"></div>
+    <article id="rSheet" class="sheet"></article>
+  </div>
+</div>
+<div id="toast">Drag to turn. Scroll or pinch to zoom. Tap a pin or a dot.</div>
+<div id="loading"><div class="spinner"></div><p>Growing the map&hellip;</p></div>
+<footer id="foot">Data: Natural England, Environment Agency, GBIF, JNCC. Model: Nature Recovery Opportunity Engine. <a href="https://ollicle81.github.io/nature-recovery-engine-v2/" target="_blank" rel="noopener">Open the 2D v2</a></footer>
+
+<script>/*{{ENGINE}}*/</script>
+<script>/*{{D3}}*/</script>
+<script>/*{{DATA}}*/</script>
+<script type="module">/*{{APP}}*/</script>
+</body>
+</html>
